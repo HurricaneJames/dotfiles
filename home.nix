@@ -47,6 +47,7 @@ in
     fd        # fast find
     fzf       # fuzzy finder
     jq        # json on the command line
+    exiftool  # read/write image metadata (used by getImgPrompt)
     lazygit
     neovim
     mosh
@@ -116,6 +117,18 @@ in
       node() { _nvm_lazy; node "$@"; }
       npm()  { _nvm_lazy; npm "$@"; }
       npx()  { _nvm_lazy; npx "$@"; }
+
+      # Print the text prompt ComfyUI embedded in a generated PNG. ComfyUI
+      # stores the workflow graph as JSON in the PNG's "Prompt" text chunk;
+      # node 18:17 holds the prompt text. Pass a different node id as $2 if a
+      # workflow puts it elsewhere.
+      getImgPrompt() {
+        if [[ $# -lt 1 || $# -gt 2 ]]; then
+          print -u2 "usage: getImgPrompt <image> [node-id (default 18:17)]"
+          return 1
+        fi
+        exiftool -b -Prompt -- "$1" | jq -r --arg node "''${2:-18:17}" '.[$node].inputs.value'
+      }
     '' + (env.zshInitContent or "");
     sessionVariables = {
       CLICOLOR = "1";
