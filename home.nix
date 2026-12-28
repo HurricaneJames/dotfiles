@@ -119,15 +119,49 @@ in
       npx()  { _nvm_lazy; npx "$@"; }
 
       # Print the text prompt ComfyUI embedded in a generated PNG. ComfyUI
-      # stores the workflow graph as JSON in the PNG's "Prompt" text chunk;
-      # node 18:17 holds the prompt text. Pass a different node id as $2 if a
-      # workflow puts it elsewhere.
+      # stores the workflow graph as JSON in the PNG's "Prompt" text chunk.
+      #   getImgPrompt <image>            print every node with a _meta field
+      #     containing "(User Prompt)" (e.g. "Text String (User Prompt)",
+      #     "Text (User Prompt)"); if there is none, print every
+      #     PrimitiveStringMultiline node, each under an "== id ==" header.
+      #   getImgPrompt --node <id> <image>  print one node's value (e.g. 18:17)
       getImgPrompt() {
-        if [[ $# -lt 1 || $# -gt 2 ]]; then
-          print -u2 "usage: getImgPrompt <image> [node-id (default 18:17)]"
+        local node="" image=""
+        local -a usage=(
+          "usage: getImgPrompt [--node <id>] <image>"
+          "  --node <id>  print the value of this node (e.g. 18:17) instead of"
+          "               searching for the user prompt"
+        )
+        while (( $# )); do
+          case $1 in
+            --node)   (( $# >= 2 )) || { print -u2 "getImgPrompt: --node needs a node id"; return 1; }
+                      node=$2; shift 2 ;;
+            --node=*) node=''${1#--node=}; shift ;;
+            -h|--help) print -l -- $usage; return 0 ;;
+            --)       shift; break ;;
+            -*)       print -u2 "getImgPrompt: unknown option: $1"; print -u2 -l -- $usage; return 1 ;;
+            *)        break ;;
+          esac
+        done
+        if (( $# != 1 )); then
+          print -u2 -l -- $usage
           return 1
         fi
-        exiftool -b -Prompt -- "$1" | jq -r --arg node "''${2:-18:17}" '.[$node].inputs.value'
+        image=$1
+        if [[ -n $node ]]; then
+          exiftool -b -Prompt -- "$image" | jq -r --arg node "$node" '.[$node].inputs.value'
+        else
+          exiftool -b -Prompt -- "$image" | jq -r '
+            [to_entries[] | select(.value._meta | objects | any(.[]; strings | contains("(User Prompt)")))] as $titled
+            | if ($titled | length) > 0 then $titled[].value.inputs.value
+              else
+                [to_entries[] | select(.value.class_type == "PrimitiveStringMultiline")] as $multi
+                | if ($multi | length) == 0 then
+                    "getImgPrompt: no user-prompt or PrimitiveStringMultiline node found\n" | halt_error(1)
+                  else $multi[] | "== \(.key) ==", .value.inputs.value
+                  end
+              end'
+        fi
       }
     '' + (env.zshInitContent or "");
     sessionVariables = {
