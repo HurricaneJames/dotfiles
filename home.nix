@@ -120,10 +120,13 @@ in
 
       # Print the text prompt ComfyUI embedded in a generated PNG. ComfyUI
       # stores the workflow graph as JSON in the PNG's "Prompt" text chunk.
-      #   getImgPrompt <image>            print every node with a _meta field
-      #     containing "(User Prompt)" (e.g. "Text String (User Prompt)",
-      #     "Text (User Prompt)"); if there is none, print every
-      #     PrimitiveStringMultiline node, each under an "== id ==" header.
+      #   getImgPrompt <image>            print the positive and negative prompts:
+      #     - "prompt: ..." for every node with a _meta field containing
+      #       "(User Prompt)" (e.g. "Text String (User Prompt)", "Text (User Prompt)");
+      #       if there is none, every other PrimitiveStringMultiline node instead,
+      #       each under an "== id ==" header.
+      #     - "negative: ..." for every PrimitiveStringMultiline node whose
+      #       _meta.title contains "negative" (any case).
       #   getImgPrompt --node <id> <image>  print one node's value (e.g. 18:17)
       getImgPrompt() {
         local node="" image=""
@@ -152,14 +155,19 @@ in
           exiftool -b -Prompt -- "$image" | jq -r --arg node "$node" '.[$node].inputs.value'
         else
           exiftool -b -Prompt -- "$image" | jq -r '
-            [to_entries[] | select(.value._meta | objects | any(.[]; strings | contains("(User Prompt)")))] as $titled
-            | if ($titled | length) > 0 then $titled[].value.inputs.value
+            def meta_has($s): any(._meta | objects | .[] | strings; contains($s));
+            def is_negative: .class_type == "PrimitiveStringMultiline"
+              and any(._meta | objects | .title | strings; ascii_downcase | contains("negative"));
+            [to_entries[] | select(.value | is_negative)] as $negative
+            | [to_entries[] | select(.value | (is_negative | not) and meta_has("(User Prompt)"))] as $prompt
+            | [to_entries[] | select(.value | .class_type == "PrimitiveStringMultiline" and (is_negative | not))] as $multi
+            | if ($prompt + $negative + $multi | length) == 0 then
+                "getImgPrompt: no user-prompt, negative or PrimitiveStringMultiline node found\n" | halt_error(1)
               else
-                [to_entries[] | select(.value.class_type == "PrimitiveStringMultiline")] as $multi
-                | if ($multi | length) == 0 then
-                    "getImgPrompt: no user-prompt or PrimitiveStringMultiline node found\n" | halt_error(1)
+                ( if ($prompt | length) > 0 then $prompt[] | "prompt: \(.value.inputs.value)"
                   else $multi[] | "== \(.key) ==", .value.inputs.value
-                  end
+                  end ),
+                ( $negative[] | "negative: \(.value.inputs.value)" )
               end'
         fi
       }
